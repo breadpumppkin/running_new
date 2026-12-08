@@ -238,7 +238,7 @@
       color: #34d399;
     }
 
-    /* 3. 实时遥测看板（双单位倒计时 + 6000米整数距离） */
+    /* 3. 实时遥测看板（倒计时 + 已用时 + 纯秒数 + 6000米整数距离） */
     .telemetry-card {
       background: var(--card-bg);
       border: 1px solid var(--border-color);
@@ -252,15 +252,15 @@
 
     .countdown-grid {
       display: grid;
-      grid-template-columns: 1.15fr 1fr;
-      gap: 10px;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
     }
 
     .metric-panel {
       background: rgba(10, 10, 16, 0.75);
       border: 1px solid rgba(255, 255, 255, 0.06);
       border-radius: 14px;
-      padding: 10px 12px;
+      padding: 10px 8px;
       text-align: center;
     }
 
@@ -272,12 +272,16 @@
     }
 
     .metric-big {
-      font-size: 30px;
+      font-size: 24px;
       font-weight: 800;
       color: #ffffff;
       font-variant-numeric: tabular-nums;
       letter-spacing: 0.5px;
       line-height: 1.15;
+    }
+
+    .metric-big.elapsed-highlight {
+      color: #38bdf8;
     }
 
     .metric-big.sec-highlight {
@@ -497,8 +501,9 @@
     .modal-desc {
       font-size: 13px;
       color: var(--text-muted);
-      line-height: 1.5;
+      line-height: 1.6;
       margin-bottom: 18px;
+      white-space: pre-line;
     }
 
     .modal-actions {
@@ -581,16 +586,21 @@
     </div>
   </section>
 
-  <!-- 3. 实时双单位倒计时与6000米整数测距看板 -->
+  <!-- 3. 实时倒计时 + 用时 + 6000米整数测距看板 -->
   <section class="telemetry-card">
     <div class="countdown-grid">
       <div class="metric-panel">
-        <div class="metric-title">剩余时间 (分:秒)</div>
+        <div class="metric-title">倒计时 (分:秒)</div>
         <div id="remainingMinSec" class="metric-big">35:00</div>
-        <div class="metric-sub">标准倒计时</div>
+        <div class="metric-sub">剩余时间</div>
       </div>
       <div class="metric-panel">
-        <div class="metric-title">剩余时间 (纯秒数)</div>
+        <div class="metric-title">用时 (分:秒)</div>
+        <div id="elapsedMinSec" class="metric-big elapsed-highlight">00:00</div>
+        <div class="metric-sub">已用时间</div>
+      </div>
+      <div class="metric-panel">
+        <div class="metric-title">剩余 (纯秒数)</div>
         <div id="remainingSecOnly" class="metric-big sec-highlight">2100 秒</div>
         <div class="metric-sub">精确秒级倒数</div>
       </div>
@@ -641,7 +651,6 @@
   </div>
 
 <script>
-  // 核心常量与状态变量
   const TOTAL_METERS = 6000;
   const TOTAL_KM = 6.0;
   const DEBOUNCE_MS = 400;
@@ -655,24 +664,18 @@
   let timerInterval = null;
   let lastActionTimestamp = 0;
 
-  // 屏幕常亮 (Screen Wake Lock + WebAudio 静音保活兜底)
   let wakeLockSentinel = null;
   let keepAliveDesired = false;
   let audioCtx = null;
   let silentOsc = null;
   let silentGain = null;
 
-  // 弹窗回调
   let pendingConfirmCallback = null;
 
-  /**
-   * 安全开启屏幕常亮（原生 Wake Lock + iOS Safari 音频上下文保活）
-   */
   async function enableScreenKeepAlive() {
     keepAliveDesired = true;
     updateWakeLockBadge(true);
 
-    // 1. 尝试调用标准 Screen Wake Lock API
     try {
       if (typeof navigator !== 'undefined' && navigator.wakeLock && typeof navigator.wakeLock.request === 'function') {
         if (!wakeLockSentinel) {
@@ -687,11 +690,8 @@
           }
         }
       }
-    } catch (e) {
-      // 忽略权限或环境限制，交由下方静音音频兜底
-    }
+    } catch (e) {}
 
-    // 2. iOS Safari 兼容保活机制（极微弱不可闻正弦波）
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (typeof AudioCtx === 'function') {
@@ -716,14 +716,9 @@
           silentGain = gain;
         }
       }
-    } catch (e) {
-      // 安全容错：即使浏览器限制音频也不影响主流程
-    }
+    } catch (e) {}
   }
 
-  /**
-   * 释放屏幕常亮锁定
-   */
   function disableScreenKeepAlive() {
     keepAliveDesired = false;
     updateWakeLockBadge(false);
@@ -761,16 +756,12 @@
     }
   }
 
-  // 页面切回前台时自动重新申请屏幕常亮
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && keepAliveDesired) {
       enableScreenKeepAlive().catch(() => {});
     }
   });
 
-  /**
-   * 格式化分:秒 (MM:SS)
-   */
   function formatMinSec(totalSec) {
     const safeSec = Math.max(0, Math.ceil(totalSec));
     const mins = Math.floor(safeSec / 60);
@@ -778,9 +769,13 @@
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   }
 
-  /**
-   * 解析输入并更新目标时间、目标配速、目标均速及初始遥测显示
-   */
+  function formatElapsedMinSec(elapsedMs) {
+    const safeSec = Math.max(0, Math.floor(elapsedMs / 1000));
+    const mins = Math.floor(safeSec / 60);
+    const secs = safeSec % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+
   function syncTargetFromInput() {
     const inputEl = document.getElementById('timeInput');
     const rawVal = parseFloat(inputEl ? inputEl.value : '0');
@@ -796,7 +791,6 @@
     const speedEl = document.getElementById('targetSpeedDisplay');
 
     if (targetTotalSeconds > 0) {
-      // 计算配速 (秒/公里)
       const paceSecPerKm = targetTotalSeconds / TOTAL_KM;
       const pMin = Math.floor(paceSecPerKm / 60);
       const pSec = Math.round(paceSecPerKm % 60);
@@ -804,7 +798,6 @@
       const adjSec = pSec === 60 ? 0 : pSec;
       if (paceEl) paceEl.textContent = `${adjMin}'${String(adjSec).padStart(2, '0')}"/km`;
 
-      // 计算均速 (km/h)
       const speedKmh = TOTAL_KM / (targetTotalSeconds / 3600);
       if (speedEl) speedEl.textContent = `${speedKmh.toFixed(2)} km/h`;
     } else {
@@ -817,22 +810,19 @@
     }
   }
 
-  /**
-   * 根据已过毫秒数刷新双单位倒计时与 6000 米整数距离
-   */
   function renderTelemetry(elapsedMs) {
     const totalMs = targetTotalSeconds * 1000;
     const clampedElapsedMs = Math.min(totalMs, Math.max(0, elapsedMs));
     const remainingMs = Math.max(0, totalMs - clampedElapsedMs);
     const remainingSecCeil = Math.ceil(remainingMs / 1000);
 
-    // 1. 双单位倒计时刷新
     const minSecEl = document.getElementById('remainingMinSec');
+    const elapsedEl = document.getElementById('elapsedMinSec');
     const secOnlyEl = document.getElementById('remainingSecOnly');
     if (minSecEl) minSecEl.textContent = formatMinSec(remainingSecCeil);
+    if (elapsedEl) elapsedEl.textContent = formatElapsedMinSec(clampedElapsedMs);
     if (secOnlyEl) secOnlyEl.textContent = `${remainingSecCeil} 秒`;
 
-    // 2. 实时距离推算（严格整数米，无小数点）
     let currentMeters = 0;
     let percent = 0;
     if (totalMs > 0) {
@@ -849,7 +839,6 @@
     if (pctEl) pctEl.textContent = `${percent}%`;
     if (fillEl) fillEl.style.width = `${(totalMs > 0 ? (clampedElapsedMs / totalMs) * 100 : 0).toFixed(2)}%`;
 
-    // 跑步中同步更新顶部状态栏进度
     if (appState === 'running' && !isPaused) {
       const statusBadge = document.getElementById('statusBadge');
       if (statusBadge) {
@@ -858,9 +847,6 @@
     }
   }
 
-  /**
-   * 切换时间单位（按分钟 / 按秒）
-   */
   function switchTimeUnit(newUnit) {
     if (appState === 'running' || appState === 'finished') return;
     if (timeUnit === newUnit) return;
@@ -884,9 +870,6 @@
     syncTargetFromInput();
   }
 
-  /**
-   * 启动 100ms 高精度计时循环
-   */
   function startTimerLoop() {
     stopTimerLoop();
     timerInterval = setInterval(() => {
@@ -898,7 +881,7 @@
       if (totalElapsedMs >= totalTargetMs) {
         accumulatedElapsedMs = totalTargetMs;
         renderTelemetry(totalTargetMs);
-        completeWorkout(true);
+        completeWorkout(true, totalTargetMs);
       } else {
         renderTelemetry(totalElapsedMs);
       }
@@ -912,10 +895,7 @@
     }
   }
 
-  /**
-   * 完成或结束跑步
-   */
-  function completeWorkout(naturalFinish) {
+  function completeWorkout(naturalFinish, finalElapsedMs) {
     stopTimerLoop();
     appState = 'finished';
     isPaused = false;
@@ -929,18 +909,21 @@
 
     updateUI();
 
+    const elapsedText = formatElapsedMinSec(finalElapsedMs);
     const statusBadge = document.getElementById('statusBadge');
     if (statusBadge) {
       statusBadge.className = 'status-pill finished';
       statusBadge.textContent = naturalFinish
-        ? '🎉 挑战已完成 · 达成 6000 米'
-        : '🏁 跑步已手动结束';
+        ? `🎉 挑战已完成 · 用时 ${elapsedText}`
+        : `🏁 跑步已手动结束 · 用时 ${elapsedText}`;
     }
+
+    openInfoModal(
+      naturalFinish ? '🎉 挑战已完成' : '🏁 跑步已结束',
+      `本次用时：${elapsedText}`
+    );
   }
 
-  /**
-   * 三态主按钮点击调度：准备就绪 -> 开始热身 -> 开始跑步 -> 结束跑步
-   */
   function handleMainAction() {
     const now = Date.now();
     if (now - lastActionTimestamp < DEBOUNCE_MS) return;
@@ -978,24 +961,25 @@
       startTimerLoop();
 
     } else if (appState === 'running') {
+      const previewElapsedMs = Math.min(
+        targetTotalSeconds * 1000,
+        Math.max(0, isPaused ? accumulatedElapsedMs : accumulatedElapsedMs + (Date.now() - runStartTimestamp))
+      );
       openConfirmModal(
         '确认提前结束本次跑步吗？',
-        '结束后将立即停止倒计时与 6000 米距离测算，锁定当前成绩。',
+        `当前用时：${formatElapsedMinSec(previewElapsedMs)}\n结束后将立即停止倒计时与 6000 米距离测算，锁定当前成绩。`,
         () => {
           const currentElapsed = isPaused
             ? accumulatedElapsedMs
             : accumulatedElapsedMs + (Date.now() - runStartTimestamp);
           accumulatedElapsedMs = Math.min(targetTotalSeconds * 1000, Math.max(0, currentElapsed));
           renderTelemetry(accumulatedElapsedMs);
-          completeWorkout(false);
+          completeWorkout(false, accumulatedElapsedMs);
         }
       );
     }
   }
 
-  /**
-   * 暂停 / 继续跑步
-   */
   function togglePause() {
     if (appState !== 'running') return;
 
@@ -1013,9 +997,6 @@
     updateUI();
   }
 
-  /**
-   * 清零重置
-   */
   function resetAll() {
     stopTimerLoop();
     disableScreenKeepAlive();
@@ -1027,9 +1008,6 @@
     updateUI();
   }
 
-  /**
-   * 根据当前状态同步界面控件外观
-   */
   function updateUI() {
     const statusBadge = document.getElementById('statusBadge');
     const setupCard = document.getElementById('setupCard');
@@ -1103,9 +1081,6 @@
     }
   }
 
-  /**
-   * 自定义模态框控制
-   */
   function openConfirmModal(title, desc, onConfirm) {
     pendingConfirmCallback = onConfirm;
     document.getElementById('modalTitle').textContent = title;
@@ -1135,7 +1110,6 @@
     pendingConfirmCallback = null;
   }
 
-  // 绑定事件监听器
   document.getElementById('timeInput').addEventListener('input', syncTargetFromInput);
   document.getElementById('unitMinBtn').addEventListener('click', () => switchTimeUnit('min'));
   document.getElementById('unitSecBtn').addEventListener('click', () => switchTimeUnit('sec'));
@@ -1150,7 +1124,6 @@
     if (typeof cb === 'function') cb();
   });
 
-  // 初始化页面状态
   syncTargetFromInput();
   updateUI();
 </script>
