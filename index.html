@@ -1067,4 +1067,74 @@
         statusBadge.className = 'status-pill running';
         statusBadge.textContent = isPaused
           ? '⏸️ 已暂停 · 屏幕保持常亮'
-          : '🔥 跑步进行中 · 屏幕常
+          : '🔥 跑步进行中 · 屏幕常亮已开启';
+      }
+      mainBtn.className = 'btn-hero btn-finish-run';
+      mainBtn.innerHTML = '<span>🏁 结束跑步</span><span class="btn-hero-sub">点击结束并结算本次挑战</span>';
+      mainBtn.disabled = false;
+
+      if (pauseBtn) {
+        pauseBtn.textContent = isPaused ? '继续跑步' : '暂停跑步';
+        pauseBtn.disabled = false;
+      }
+
+    } else if (appState === 'finished') {
+      mainBtn.className = 'btn-hero btn-finished-done';
+      mainBtn.innerHTML = '<span>✅ 挑战已结束</span><span class="btn-hero-sub">点击下方“清零重置”开始新一轮</span>';
+      mainBtn.disabled = true;
+
+      if (pauseBtn) {
+        pauseBtn.textContent = '暂停跑步';
+        pauseBtn.disabled = true;
+      }
+    }
+  }
+
+  function openConfirmModal(title, desc, onConfirm) {
+    pendingConfirmCallback = onConfirm;
+    document.getElementById('modalTitle').textContent = title;
+    document.getElementById('modalDesc').textContent = desc;
+    const actionsEl = document.getElementById('modalActions');
+    actionsEl.className = 'modal-actions';
+    document.getElementById('modalCancelBtn').style.display = 'block';
+    document.getElementById('modalConfirmBtn').textContent = '确认结束';
+    document.getElementById('modalConfirmBtn').className = 'modal-btn modal-btn-confirm';
+    document.getElementById('customModal').classList.add('open');
+  }
+
+  function openInfoModal(title, desc) {
+    pendingConfirmCallback = null;
+    document.getElementById('modalTitle').textContent = title;
+    document.getElementById('modalDesc').textContent = desc;
+    const actionsEl = document.getElementById('modalActions');
+    actionsEl.className = 'modal-actions single';
+    document.getElementById('modalCancelBtn').style.display = 'none';
+    document.getElementById('modalConfirmBtn').textContent = '知道了';
+    document.getElementById('modalConfirmBtn').className = 'modal-btn modal-btn-primary';
+    document.getElementById('customModal').classList.add('open');
+  }
+
+  function closeModal() {
+    document.getElementById('customModal').classList.remove('open');
+    pendingConfirmCallback = null;
+  }
+
+  document.getElementById('timeInput').addEventListener('input', syncTargetFromInput);
+  document.getElementById('unitMinBtn').addEventListener('click', () => switchTimeUnit('min'));
+  document.getElementById('unitSecBtn').addEventListener('click', () => switchTimeUnit('sec'));
+  document.getElementById('mainActionBtn').addEventListener('click', handleMainAction);
+  document.getElementById('pauseBtn').addEventListener('click', togglePause);
+  document.getElementById('resetBtn').addEventListener('click', resetAll);
+
+  document.getElementById('modalCancelBtn').addEventListener('click', closeModal);
+  document.getElementById('modalConfirmBtn').addEventListener('click', () => {
+    const cb = pendingConfirmCallback;
+    closeModal();
+    if (typeof cb === 'function') cb();
+  });
+
+  syncTargetFromInput();
+  updateUI();
+</script>
+</body>
+</html>
